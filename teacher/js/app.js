@@ -339,15 +339,16 @@ function renderWorksheetAnswerSummary(assignment, submission) {
   const schema = parseWorksheetSchema(assignment);
   const answers = parseWorksheetAnswers(submission);
   if (!schema.questions.length || !Object.keys(answers).length) return '';
-  return `<div class="worksheet-answer-summary"><h4>คำตอบใบงานออนไลน์</h4>${schema.questions.map((q, index) => {
+  return `<div class="worksheet-answer-summary"><h4>คำตอบใบงานออนไลน์</h4>${mapWorksheetQuestions(schema.questions, (q, number) => {
+    if (q.type === 'section') return `<h3>${number}. ${escapeHtml(q.label)}</h3>`;
     const rawValue = answers[q.id];
     const value = Array.isArray(rawValue)
       ? rawValue.join(', ')
       : (rawValue && typeof rawValue === 'object')
         ? (Array.isArray(rawValue.names) ? rawValue.names.join(', ') : String(rawValue.text || rawValue.url || rawValue.name || '').trim())
         : String(rawValue ?? '').trim();
-    return `<div class="worksheet-answer-row"><b>${index + 1}. ${escapeHtml(q.label)}</b><div>${value ? escapeHtml(value).replace(/\n/g, '<br>') : '<span class="answer-empty">ไม่ได้ตอบ</span>'}</div></div>`;
-  }).join('')}</div>`;
+    return `<div class="worksheet-answer-row"><b>${number}. ${escapeHtml(q.label)}</b><div>${value ? escapeHtml(value).replace(/\n/g, '<br>') : '<span class="answer-empty">ไม่ได้ตอบ</span>'}</div>${renderWorksheetQuestionReview(q, rawValue, submission)}</div>`;
+  })}</div>`;
 }
 
 function worksheetIsVisible(a) {
@@ -674,6 +675,8 @@ function addWorksheetQuestion(q={}) {
   box.className = 'question-builder-row';
   box.dataset.questionId = q.id || `Q${Date.now()}${Math.floor(Math.random()*1000)}`;
   box.innerHTML = `<label>คำถาม<input class="qb-label" value="${escapeHtml(q.label || '')}" placeholder="เช่น เป็นเทคโนโลยีหรือไม่"></label><label>ชนิด<select class="qb-type" onchange="this.closest('.question-builder-row').querySelector('.qb-options-wrap').classList.toggle('hidden', !['radio','checkbox'].includes(this.value))"><option value="short" ${q.type==='short'?'selected':''}>ข้อความสั้น</option><option value="long" ${!q.type||q.type==='long'?'selected':''}>ข้อความยาว</option><option value="radio" ${q.type==='radio'?'selected':''}>เลือกได้ 1 คำตอบ</option><option value="checkbox" ${q.type==='checkbox'?'selected':''}>เลือกได้หลายคำตอบ</option><option value="number" ${q.type==='number'?'selected':''}>ตัวเลข</option><option value="file" ${q.type==='file'?'selected':''}>แนบไฟล์</option></select></label><label class="qb-options-wrap ${['radio','checkbox'].includes(q.type)?'':'hidden'}">ตัวเลือก (คั่นด้วย |)<input class="qb-options" value="${escapeHtml((q.options || []).join(' | '))}" placeholder="เป็น | ไม่เป็น"></label><label class="qb-worksheet-url">ไฟล์ใบงานคำถามย่อย (ไม่บังคับ)<input class="qb-worksheet-url-input" value="${escapeHtml(q.worksheetURL || q.WorksheetURL || '')}" placeholder="https://drive.google.com/..."></label><label class="inline-check"><input class="qb-required" type="checkbox" ${q.required?'checked':''}> บังคับตอบ</label><button type="button" class="danger" onclick="this.closest('.question-builder-row').remove()">ลบข้อนี้</button>`;
+  setupWorksheetQuestionBuilder(box, q);
+  setupWorksheetAnswerKey(box, q);
   $('aeQuestions')?.appendChild(box);
 }
 
@@ -681,12 +684,20 @@ async function saveAssignmentEditor(assignmentId='') {
   const classes = Array.from(document.querySelectorAll('[name="assignmentClass"]:checked')).map(x => x.value);
   const mode = $('aeMode').value;
   const questions = Array.from(document.querySelectorAll('.question-builder-row')).map(row => ({ id: row.dataset.questionId, label: row.querySelector('.qb-label').value.trim(), type: row.querySelector('.qb-type').value, options: row.querySelector('.qb-options').value.split('|').map(x => x.trim()).filter(Boolean), worksheetURL: row.querySelector('.qb-worksheet-url-input')?.value.trim() || '', required: row.querySelector('.qb-required').checked }));
+  document.querySelectorAll('.question-builder-row').forEach((row, index) => {
+    if (['radio','checkbox','drag'].includes(questions[index].type)) {
+      questions[index].correctOptions = row.querySelector('.qb-key').value.split('|').map(x => x.trim()).filter(Boolean);
+    }
+  });
+  const invalid = questions.find(q => q.correctOptions?.length &&
+    ((q.type !== 'checkbox' && q.correctOptions.length !== 1) || q.correctOptions.some(opt => !q.options.includes(opt))));
+  if (mode === 'ใบงานออนไลน์' && invalid) return showToast('เฉลยต้องตรงกับตัวเลือก: ' + invalid.label);
   const existingAssignment = assignmentId ? getAssignment(assignmentId) : null;
   const workType = $('aeWorkType').value;
   const assignment = { Level: $('aeLevel').value, Topic: $('aeTopic').value.trim(), FullScore: $('aeFullScore').value, WorkType: workType, GroupMode: workType === 'งานเดี่ยว' ? 'ไม่ใช้กลุ่ม' : $('aeGroupMode').value, MaxGroupMembers: workType === 'งานเดี่ยว' ? '' : $('aeMaxGroupMembers').value, AssignedClasses: classes.join(','), Description: $('aeDescription').value.trim(), WorksheetURL: $('aeWorksheetURL').value.trim(), WorksheetVisible: true, AssignmentMode: mode, InstructionType: mode === 'ใบงานออนไลน์' ? 'ใบงานออนไลน์' : ($('aeWorksheetURL').value.trim() ? 'ข้อความและไฟล์' : 'ข้อความ'), WorksheetSchema: mode === 'ใบงานออนไลน์' ? JSON.stringify({version:1, questions}) : '' };
   if (existingAssignment?.GroupSetID) assignment.GroupSetID = existingAssignment.GroupSetID;
   if (!assignment.Level || !assignment.Topic || !classes.length) return showToast('กรุณาระบุระดับชั้น ชื่องาน และห้องที่มอบหมาย');
-  if (mode === 'ใบงานออนไลน์' && (!questions.length || questions.some(q => !q.label))) return showToast('กรุณาเพิ่มคำถามและใส่ข้อความให้ครบ');
+  if (mode === 'ใบงานออนไลน์' && (!questions.some(q => q.type !== 'section') || questions.some(q => !q.label))) return showToast('กรุณาเพิ่มคำถามและใส่ข้อความให้ครบ');
   try {
     showToast('กำลังบันทึกงาน...', {persistent:true, loading:true});
     await apiPost(assignmentId ? {action:'updateAssignment', assignmentId, updates:assignment, userId:state.user.UserID} : {action:'createAssignment', assignment, userId:state.user.UserID});
@@ -898,7 +909,7 @@ function renderSubmissionCards(items) {
 }
 
 function renderSubmissionCard(s) {
-  const a = s.assignment || getAssignment(s.AssignmentID) || {};
+  const a = getAssignment(s.AssignmentID) || s.assignment || {};
   const left = renderWorkOrAssignmentPreview(s, a);
   const selected = state.selectedSubmissionIds.has(String(s.SubmissionID));
   return `<article id="submissionCard_${escapeHtml(s.SubmissionID)}" class="layout-card ${state.reviewSelectMode ? 'select-mode' : ''}" data-submission="${escapeHtml(s.SubmissionID)}">
@@ -1179,10 +1190,6 @@ function renderScoreTablePage() {
     <select onchange="state.selectedLevel=this.value; state.selectedClass=''; state.scoreTable=null; renderScoreTablePage()">${levelOptions(state.selectedLevel)}</select>
     <select onchange="state.selectedClass=this.value; state.scoreTable=null; renderScoreTablePage()">${classOptions(state.selectedLevel, state.selectedClass)}</select>
     <button onclick="loadScoreTable()">โหลดตาราง</button>
-    <button onclick="loadScoreTable()">รีเฟรช</button>
-    <button onclick="importScoresFromSheet()">อ่านคะแนนจากชีต</button>
-    <button onclick="$('externalScoreFile').click()">นำเข้า Excel/CSV</button>
-    <input id="externalScoreFile" type="file" accept=".xlsx,.xls,.csv" hidden onchange="importScoreFile(this)">
     <button onclick="exportScoreImage()">บันทึกตารางเป็นรูปภาพ</button>
     <div class="score-tools">
       <span id="scoreSelectedCount">เลือกแล้ว 0 ช่อง</span>
@@ -1360,12 +1367,13 @@ function batchScoreCustomScore() {
 }
 
 async function importScoresFromSheet() {
-  if (!state.selectedLevel || !state.selectedClass) return showToast('กรุณาเลือกระดับชั้นและห้อง');
-  if (!confirm(`อ่านคะแนนตัวเลขจากชีต ScoreTable_${state.selectedLevel} ห้อง ${state.selectedClass} เข้าระบบใช่ไหม`)) return;
+  const level = $('scoreImportLevel').value, className = $('scoreImportClass').value;
+  if (!level || !className) return showToast('กรุณาเลือกระดับชั้นและห้อง');
+  if (!confirm(`อ่านคะแนนตัวเลขจากชีต ScoreTable_${level} ห้อง ${className} เข้าระบบใช่ไหม`)) return;
   try {
     setLoading('กำลังนำเข้าคะแนนจากชีต...');
-    const data = await apiPost({ action: 'importScoresFromScoreTable', userId: state.user.UserID, level: state.selectedLevel, className: state.selectedClass });
-    await loadScoreTable();
+    const data = await apiPost({ action: 'importScoresFromScoreTable', userId: state.user.UserID, level, className });
+    finishScoreImport();
     const rejected = (data.rejected || []).length + Number(data.failed || 0);
     showToast(`นำเข้าจากชีตสำเร็จ ${data.updated || 0} คะแนน${rejected ? `, ข้าม ${rejected} รายการ` : ''}`);
   } catch (err) { showToast('นำเข้าจากชีตไม่สำเร็จ: ' + err.message); }
@@ -1375,7 +1383,7 @@ function normalizedImportHeader(value) {
   return String(value ?? '').trim().toLowerCase().replace(/[\s_-]+/g, '');
 }
 
-function scoreRecordsFromRows(rows) {
+function scoreRecordsFromRows(rows, assignments = []) {
   if (!rows.length) throw new Error('ไฟล์ไม่มีข้อมูล');
   const headers = rows[0].map(value => String(value ?? '').trim());
   const normalized = headers.map(normalizedImportHeader);
@@ -1394,11 +1402,12 @@ function scoreRecordsFromRows(rows) {
     });
     return records;
   }
-  const assignments = state.scoreTable?.assignments || [];
   const assignmentColumns = headers.map((header, index) => {
     const value = String(header).trim();
-    const assignment = assignments.find(item => String(item.AssignmentID) === value)
-      || assignments.find(item => String(item.Topic || '').trim() === value);
+    const byId = assignments.find(item => String(item.AssignmentID) === value);
+    const byTitle = value ? assignments.filter(item => String(item.Topic || '').trim() === value) : [];
+    if (!byId && byTitle.length > 1) throw new Error(`ชื่องาน “${value}” ซ้ำกัน กรุณาใช้ AssignmentID เป็นหัวคอลัมน์`);
+    const assignment = byId || byTitle[0];
     return assignment ? { index, assignmentId: assignment.AssignmentID } : null;
   }).filter(Boolean);
   if (!assignmentColumns.length) throw new Error('ไม่พบคอลัมน์งาน กรุณาใช้หัวคอลัมน์เป็น AssignmentID หรือชื่องานที่ตรงกับตาราง');
@@ -1416,24 +1425,33 @@ function scoreRecordsFromRows(rows) {
 async function importScoreFile(input) {
   const file = input?.files?.[0];
   if (!file) return;
+  const level = $('scoreImportLevel').value, className = $('scoreImportClass').value;
+  const assignments = state.assignments.filter(a => a.Status !== 'ร่าง' &&
+    (!level || String(a.Level).trim() === level) &&
+    (!className || String(a.AssignedClasses || '').split(',').some(c => c.trim() === className)));
   try {
     if (typeof XLSX === 'undefined') throw new Error('โหลดตัวอ่าน Excel ไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ตแล้วรีเฟรชหน้าเว็บ');
     setLoading('กำลังอ่านไฟล์คะแนน...');
     const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
     const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
     const rows = XLSX.utils.sheet_to_json(firstSheet, { header: 1, raw: true, defval: '' });
-    const records = scoreRecordsFromRows(rows);
+    const records = scoreRecordsFromRows(rows, assignments);
     if (!records.length) throw new Error('ไม่พบคะแนนสำหรับนำเข้า');
     if (!confirm(`พบ ${records.length} คะแนนในไฟล์ ${file.name}\nนำเข้าระบบและถือว่าเป็นงานที่ส่งแล้วใช่ไหม`)) {
       showToast('ยกเลิกการนำเข้าไฟล์แล้ว');
       return;
     }
     const data = await apiPost({ action: 'importExternalScores', userId: state.user.UserID, source: 'file_import', originalFileName: file.name, records });
-    await loadScoreTable();
+    finishScoreImport();
     const rejected = (data.rejected || []).length + Number(data.failed || 0);
     showToast(`นำเข้าไฟล์สำเร็จ ${data.updated || 0} คะแนน${rejected ? `, ข้าม ${rejected} รายการ` : ''}`);
   } catch (err) { showToast('นำเข้าไฟล์ไม่สำเร็จ: ' + err.message); }
   finally { input.value = ''; }
+}
+
+function finishScoreImport() {
+  state.scoreTable = null;
+  if (state.currentPage === 'scoreTable') renderScoreTablePage();
 }
 function scoreImageCellText(cell) {
   if (cell?.manualScore) return 'ตรวจแล้ว';
@@ -1611,6 +1629,31 @@ function renderSettingsPage() {
   $('content').innerHTML = `
     <div class="settings-grid">
       ${renderThemeSettingsCard(user, false)}
+      <div class="system-card system-card-wide">
+        <h3>นำเข้าคะแนนจากภายนอก</h3>
+        <p>เลือกระดับชั้นและห้องสำหรับอ่านคะแนนจากชีต หรือใช้ช่วยจับคู่หัวคอลัมน์งานในไฟล์ Excel/CSV</p>
+        <div class="theme-form">
+          <label>ระดับชั้น<select id="scoreImportLevel" onchange="$('scoreImportClass').innerHTML=classOptions(this.value)">${levelOptions(state.selectedLevel)}</select></label>
+          <label>ห้อง<select id="scoreImportClass">${classOptions(state.selectedLevel, state.selectedClass)}</select></label>
+          <div class="detail-actions">
+            <button onclick="importScoresFromSheet()">อ่านคะแนนจากชีต</button>
+            <button onclick="$('externalScoreFile').click()">นำเข้า Excel/CSV</button>
+            <input id="externalScoreFile" type="file" accept=".xlsx,.xls,.csv" hidden onchange="importScoreFile(this)">
+          </div>
+        </div>
+      </div>
+      <div class="system-card system-card-wide">
+        <h3>นำเข้าจาก Google Classroom</h3>
+        <p>เฉพาะงานเดี่ยว: เก็บลิงก์ไฟล์ต้นฉบับ ไม่คัดลอกไฟล์ ไม่นำเข้าคะแนน และไม่เขียนทับงานเดิม</p>
+        <div class="theme-form">
+          <div class="detail-actions"><button onclick="loadClassroomImportOptions()">โหลดห้อง Classroom</button></div>
+          <label>ห้อง Classroom<select id="cfClassroomCourse" onchange="loadClassroomImportOptions(this.value)"><option value="">เลือกห้อง</option></select></label>
+          <label>งานต้นทาง<select id="cfClassroomWork"><option value="">เลือกงาน</option></select></label>
+          <label>งานปลายทาง<select id="cfClassroomTarget"><option value="">เลือกงาน</option>${state.assignments.filter(a => a.WorkType === 'งานเดี่ยว' && a.Status !== 'ร่าง').map(a => `<option value="${escapeHtml(a.AssignmentID)}">${escapeHtml(a.Level)} · ${escapeHtml(a.Topic || a.AssignmentID)}</option>`).join('')}</select></label>
+          <div class="detail-actions"><button onclick="previewClassroomImport(this)">ตรวจรายการก่อนนำเข้า</button></div>
+          <div id="cfClassroomResult" class="student-preview-note" aria-live="polite"></div>
+        </div>
+      </div>
       <div class="system-card">
         <h3>จัดการงานซ้ำ</h3>
         <p>ตรวจสอบรายการส่งงานซ้ำและเลือกจัดการรายการที่พบ</p>
@@ -1647,6 +1690,11 @@ function renderSettingsPage() {
       </div>
       <div class="system-card">
         <h3>ข้อมูลการอัปเดตระบบ</h3>
+        <details ontoggle="if(this.open) loadTeacherChangelog(this.querySelector('[data-changelog]'))">
+          <summary>มีอะไรใหม่</summary>
+          <p>ประวัติการเปลี่ยนแปลงของชุดโค้ด ไม่ใช่สถานะการ Deploy ของ Apps Script</p>
+          <div data-changelog aria-live="polite"></div>
+        </details>
         <div class="update-meta">
           <div class="update-meta-row"><b>หน้าเว็บ GitHub</b><span>${escapeHtml(MATRIX_V2_WEB_UPDATED_AT)}</span></div>
           <div class="update-meta-row"><b>เวอร์ชันหน้าเว็บ</b><span>${escapeHtml(MATRIX_V2_WEB_VERSION)}</span></div>
@@ -1656,6 +1704,85 @@ function renderSettingsPage() {
         </div>
       </div>
     </div>`;
+}
+
+async function loadTeacherChangelog(container) {
+  if (container.dataset.status) return;
+  container.dataset.status = 'loading';
+  container.textContent = 'กำลังโหลดประวัติ…';
+  try {
+    const response = await fetch('../shared/changelog.json', { cache: 'no-cache' });
+    if (!response.ok) throw new Error('Could not load changelog');
+    const releases = await response.json();
+    if (!Array.isArray(releases)) throw new Error('Invalid changelog');
+    container.replaceChildren();
+    for (const release of releases) {
+      if (!release || !Array.isArray(release.changes)) continue;
+      const title = document.createElement('h4');
+      title.textContent = [release.version, release.date].filter(Boolean).join(' · ');
+      const list = document.createElement('ul');
+      for (const change of release.changes) {
+        if (typeof change !== 'string') continue;
+        const item = document.createElement('li');
+        item.textContent = change;
+        list.append(item);
+      }
+      container.append(title, list);
+    }
+    if (!container.childElementCount) container.textContent = 'ยังไม่มีรายการอัปเดต';
+    container.dataset.status = 'loaded';
+  } catch {
+    delete container.dataset.status;
+    container.textContent = 'โหลดประวัติไม่ได้ ลองปิดแล้วเปิดใหม่';
+  }
+}
+
+async function loadClassroomImportOptions(courseId) {
+  const course = $('cfClassroomCourse'), work = $('cfClassroomWork'), result = $('cfClassroomResult');
+  result.textContent = 'กำลังโหลด…';
+  work.replaceChildren(new Option('เลือกงาน', ''));
+  try {
+    const data = await apiPost({action:'classroomImport',step:courseId ? 'work' : 'courses',courseId});
+    if (!course.isConnected || (courseId && course.value !== courseId)) return;
+    if (courseId) data.work.forEach(w => work.add(new Option(w.title || w.id,w.id)));
+    else {
+      course.replaceChildren(new Option('เลือกห้อง',''));
+      data.courses.forEach(c => course.add(new Option(c.name,c.id)));
+    }
+    result.textContent = courseId ? 'เลือกงานต้นทางและงานปลายทาง' :
+      data.courses.length ? 'เลือกห้อง Classroom' : 'ยังไม่มีห้องที่ตั้งค่าไว้';
+  } catch (e) {result.textContent = e.message;}
+}
+
+async function previewClassroomImport(button) {
+  const result = $('cfClassroomResult');
+  const pick = () => ({courseId:$('cfClassroomCourse')?.value,workId:$('cfClassroomWork')?.value,assignmentId:$('cfClassroomTarget')?.value});
+  const selection = pick();
+  if (Object.values(selection).some(v => !v)) {result.textContent = 'กรุณาเลือกห้อง งานต้นทาง และงานปลายทาง'; return;}
+  button.disabled = true;
+  result.textContent = 'กำลังตรวจรายการ…';
+  try {
+    const request = {action:'classroomImport', ...selection};
+    const data = await apiPost({...request,step:'preview'});
+    if (!result.isConnected || JSON.stringify(selection) !== JSON.stringify(pick())) return;
+    result.innerHTML = `<strong>พร้อมนำเข้า ${Number(data.count)} รายการ</strong>
+      <ul>${data.rows.map(r => `<li>${escapeHtml(r.name)} — ${escapeHtml(r.status)} (${Number(r.files)} ลิงก์)</li>`).join('')}</ul>`;
+    if (!data.count) return;
+    const save = document.createElement('button');
+    save.textContent = 'ยืนยันนำเข้า';
+    result.append(save);
+    save.onclick = async () => {
+      if (JSON.stringify(selection) !== JSON.stringify(pick())) {result.textContent = 'เลือกงานใหม่แล้ว กรุณาตรวจรายการอีกครั้ง'; return;}
+      save.disabled = true;
+      button.disabled = true;
+      try {
+        const saved = await apiPost({...request,step:'commit',digest:data.digest});
+        result.textContent = `นำเข้าแล้ว ${saved.count} รายการ${saved.warnings?.length ? ' · ' + saved.warnings.join(' · ') : ''}`;
+      } catch (e) {result.textContent = e.message;}
+      finally {button.disabled = false;}
+    };
+  } catch (e) {result.textContent = e.message;}
+  finally {button.disabled = false;}
 }
 
 function renderDuplicateManagerPage() {
@@ -2127,7 +2254,8 @@ function renderOnlineWorksheetForm(a, submission, enabled) {
   const schema = parseWorksheetSchema(a);
   const answers = parseWorksheetAnswers(submission);
   if (!schema.questions.length) return '<div class="group-warning">ใบงานนี้ยังไม่มีช่องคำตอบ กรุณาแจ้งครู</div>';
-  return `<div class="online-worksheet-form" data-assignment-id="${escapeHtml(a.AssignmentID)}">${schema.questions.map((q, index) => {
+  return `<div class="online-worksheet-form" data-assignment-id="${escapeHtml(a.AssignmentID)}">${mapWorksheetQuestions(schema.questions, (q, number) => {
+    if (q.type === 'section') return `<h3>${number}. ${escapeHtml(q.label)}</h3>`;
     const value = answers[q.id];
     const disabled = enabled ? '' : 'disabled';
     const required = q.required ? '<span class="required-mark">*</span>' : '';
@@ -2136,8 +2264,9 @@ function renderOnlineWorksheetForm(a, submission, enabled) {
     else if (q.type === 'radio') input = `<div class="answer-options">${(q.options || []).map(opt => `<label><input type="radio" name="answer_${escapeHtml(a.AssignmentID)}_${escapeHtml(q.id)}" data-question-id="${escapeHtml(q.id)}" value="${escapeHtml(opt)}" ${String(value||'')===String(opt)?'checked':''} ${disabled}> ${escapeHtml(opt)}</label>`).join('')}</div>`;
     else if (q.type === 'checkbox') input = `<div class="answer-options">${(q.options || []).map(opt => `<label><input type="checkbox" data-question-id="${escapeHtml(q.id)}" value="${escapeHtml(opt)}" ${Array.isArray(value)&&value.includes(opt)?'checked':''} ${disabled}> ${escapeHtml(opt)}</label>`).join('')}</div>`;
     else input = `<input type="${q.type === 'number' ? 'number' : 'text'}" data-question-id="${escapeHtml(q.id)}" value="${escapeHtml(value || '')}" ${disabled}>`;
-    return `<div class="online-question" data-question-type="${escapeHtml(q.type)}"><label><b>${index + 1}. ${escapeHtml(q.label)} ${required}</b>${input}</label></div>`;
-  }).join('')}</div>`;
+    if (q.type === 'drag') return `<div class="online-question" data-question-type="drag"><b>${number}. ${escapeHtml(q.label)} ${required}</b>${renderWorksheetDrag(q, value, enabled)}</div>`;
+    return `<div class="online-question" data-question-type="${escapeHtml(q.type)}"><label><b>${number}. ${escapeHtml(q.label)} ${required}</b>${input}</label></div>`;
+  })}</div>`;
 }
 
 function collectWorksheetAnswers(assignmentId) {
