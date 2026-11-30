@@ -338,15 +338,16 @@ function renderWorksheetAnswerSummary(assignment, submission) {
   const schema = parseWorksheetSchema(assignment);
   const answers = parseWorksheetAnswers(submission);
   if (!schema.questions.length || !Object.keys(answers).length) return '';
-  return `<div class="worksheet-answer-summary"><h4>คำตอบใบงานออนไลน์</h4>${schema.questions.map((q, index) => {
+  return `<div class="worksheet-answer-summary"><h4>คำตอบใบงานออนไลน์</h4>${mapWorksheetQuestions(schema.questions, (q, number) => {
+    if (q.type === 'section') return `<h3>${number}. ${escapeHtml(q.label)}</h3>`;
     const rawValue = answers[q.id];
     const value = Array.isArray(rawValue)
       ? rawValue.join(', ')
       : (rawValue && typeof rawValue === 'object')
         ? (Array.isArray(rawValue.names) ? rawValue.names.join(', ') : String(rawValue.text || rawValue.url || rawValue.name || '').trim())
         : String(rawValue ?? '').trim();
-    return `<div class="worksheet-answer-row"><b>${index + 1}. ${escapeHtml(q.label)}</b><div>${value ? escapeHtml(value).replace(/\n/g, '<br>') : '<span class="answer-empty">ไม่ได้ตอบ</span>'}</div></div>`;
-  }).join('')}</div>`;
+    return `<div class="worksheet-answer-row"><b>${number}. ${escapeHtml(q.label)}</b><div>${value ? escapeHtml(value).replace(/\n/g, '<br>') : '<span class="answer-empty">ไม่ได้ตอบ</span>'}</div></div>`;
+  })}</div>`;
 }
 
 function worksheetIsVisible(a) {
@@ -673,6 +674,7 @@ function addWorksheetQuestion(q={}) {
   box.className = 'question-builder-row';
   box.dataset.questionId = q.id || `Q${Date.now()}${Math.floor(Math.random()*1000)}`;
   box.innerHTML = `<label>คำถาม<input class="qb-label" value="${escapeHtml(q.label || '')}" placeholder="เช่น เป็นเทคโนโลยีหรือไม่"></label><label>ชนิด<select class="qb-type" onchange="this.closest('.question-builder-row').querySelector('.qb-options-wrap').classList.toggle('hidden', !['radio','checkbox'].includes(this.value))"><option value="short" ${q.type==='short'?'selected':''}>ข้อความสั้น</option><option value="long" ${!q.type||q.type==='long'?'selected':''}>ข้อความยาว</option><option value="radio" ${q.type==='radio'?'selected':''}>เลือกได้ 1 คำตอบ</option><option value="checkbox" ${q.type==='checkbox'?'selected':''}>เลือกได้หลายคำตอบ</option><option value="number" ${q.type==='number'?'selected':''}>ตัวเลข</option><option value="file" ${q.type==='file'?'selected':''}>แนบไฟล์</option></select></label><label class="qb-options-wrap ${['radio','checkbox'].includes(q.type)?'':'hidden'}">ตัวเลือก (คั่นด้วย |)<input class="qb-options" value="${escapeHtml((q.options || []).join(' | '))}" placeholder="เป็น | ไม่เป็น"></label><label class="qb-worksheet-url">ไฟล์ใบงานคำถามย่อย (ไม่บังคับ)<input class="qb-worksheet-url-input" value="${escapeHtml(q.worksheetURL || q.WorksheetURL || '')}" placeholder="https://drive.google.com/..."></label><label class="inline-check"><input class="qb-required" type="checkbox" ${q.required?'checked':''}> บังคับตอบ</label><button type="button" class="danger" onclick="this.closest('.question-builder-row').remove()">ลบข้อนี้</button>`;
+  setupWorksheetQuestionBuilder(box, q);
   $('aeQuestions')?.appendChild(box);
 }
 
@@ -685,7 +687,7 @@ async function saveAssignmentEditor(assignmentId='') {
   const assignment = { Level: $('aeLevel').value, Topic: $('aeTopic').value.trim(), FullScore: $('aeFullScore').value, WorkType: workType, GroupMode: workType === 'งานเดี่ยว' ? 'ไม่ใช้กลุ่ม' : $('aeGroupMode').value, MaxGroupMembers: workType === 'งานเดี่ยว' ? '' : $('aeMaxGroupMembers').value, AssignedClasses: classes.join(','), Description: $('aeDescription').value.trim(), WorksheetURL: $('aeWorksheetURL').value.trim(), WorksheetVisible: true, AssignmentMode: mode, InstructionType: mode === 'ใบงานออนไลน์' ? 'ใบงานออนไลน์' : ($('aeWorksheetURL').value.trim() ? 'ข้อความและไฟล์' : 'ข้อความ'), WorksheetSchema: mode === 'ใบงานออนไลน์' ? JSON.stringify({version:1, questions}) : '' };
   if (existingAssignment?.GroupSetID) assignment.GroupSetID = existingAssignment.GroupSetID;
   if (!assignment.Level || !assignment.Topic || !classes.length) return showToast('กรุณาระบุระดับชั้น ชื่องาน และห้องที่มอบหมาย');
-  if (mode === 'ใบงานออนไลน์' && (!questions.length || questions.some(q => !q.label))) return showToast('กรุณาเพิ่มคำถามและใส่ข้อความให้ครบ');
+  if (mode === 'ใบงานออนไลน์' && (!questions.some(q => q.type !== 'section') || questions.some(q => !q.label))) return showToast('กรุณาเพิ่มคำถามและใส่ข้อความให้ครบ');
   try {
     showToast('กำลังบันทึกงาน...', {persistent:true, loading:true});
     await apiPost(assignmentId ? {action:'updateAssignment', assignmentId, updates:assignment, userId:state.user.UserID} : {action:'createAssignment', assignment, userId:state.user.UserID});
@@ -1982,7 +1984,8 @@ function renderOnlineWorksheetForm(a, submission, enabled) {
   const schema = parseWorksheetSchema(a);
   const answers = parseWorksheetAnswers(submission);
   if (!schema.questions.length) return '<div class="group-warning">ใบงานนี้ยังไม่มีช่องคำตอบ กรุณาแจ้งครู</div>';
-  return `<div class="online-worksheet-form" data-assignment-id="${escapeHtml(a.AssignmentID)}">${schema.questions.map((q, index) => {
+  return `<div class="online-worksheet-form" data-assignment-id="${escapeHtml(a.AssignmentID)}">${mapWorksheetQuestions(schema.questions, (q, number) => {
+    if (q.type === 'section') return `<h3>${number}. ${escapeHtml(q.label)}</h3>`;
     const value = answers[q.id];
     const disabled = enabled ? '' : 'disabled';
     const required = q.required ? '<span class="required-mark">*</span>' : '';
@@ -1993,8 +1996,9 @@ function renderOnlineWorksheetForm(a, submission, enabled) {
     else if (q.type === 'file') input = `<input type="file" multiple data-question-id="${escapeHtml(q.id)}" data-question-label="${escapeHtml(q.label)}" ${disabled}>`;
     else input = `<input type="${q.type === 'number' ? 'number' : 'text'}" data-question-id="${escapeHtml(q.id)}" value="${escapeHtml(value || '')}" ${disabled}>`;
     const worksheetLink = q.worksheetURL ? `<a class="worksheet-question-link" href="${escapeHtml(q.worksheetURL)}" target="_blank" rel="noopener">เปิดไฟล์ใบงานคำถามนี้</a>` : '';
-    return `<div class="online-question" data-question-type="${escapeHtml(q.type)}"><label><b>${index + 1}. ${escapeHtml(q.label)} ${required}</b>${worksheetLink}${input}</label></div>`;
-  }).join('')}</div>`;
+    if (q.type === 'drag') return `<div class="online-question" data-question-type="drag"><b>${number}. ${escapeHtml(q.label)} ${required}</b>${worksheetLink}${renderWorksheetDrag(q, value, enabled)}</div>`;
+    return `<div class="online-question" data-question-type="${escapeHtml(q.type)}"><label><b>${number}. ${escapeHtml(q.label)} ${required}</b>${worksheetLink}${input}</label></div>`;
+  })}</div>`;
 }
 
 function collectWorksheetAnswers(assignmentId) {
