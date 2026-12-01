@@ -339,6 +339,7 @@ function renderWorksheetAnswerSummary(assignment, submission) {
   const answers = parseWorksheetAnswers(submission);
   if (!schema.questions.length || !Object.keys(answers).length) return '';
   return `<div class="worksheet-answer-summary"><h4>คำตอบใบงานออนไลน์</h4>${mapWorksheetQuestions(schema.questions, (q, number) => {
+    if (isWorksheetLayout(q.type)) return renderWorksheetLayout(q);
     if (q.type === 'section') return `<h3>${number}. ${escapeHtml(q.label)}</h3>`;
     const rawValue = answers[q.id];
     const value = Array.isArray(rawValue)
@@ -682,12 +683,14 @@ async function saveAssignmentEditor(assignmentId='') {
   const classes = Array.from(document.querySelectorAll('[name="assignmentClass"]:checked')).map(x => x.value);
   const mode = $('aeMode').value;
   const questions = Array.from(document.querySelectorAll('.question-builder-row')).map(row => ({ id: row.dataset.questionId, label: row.querySelector('.qb-label').value.trim(), type: row.querySelector('.qb-type').value, options: row.querySelector('.qb-options').value.split('|').map(x => x.trim()).filter(Boolean), worksheetURL: row.querySelector('.qb-worksheet-url-input')?.value.trim() || '', required: row.querySelector('.qb-required').checked }));
+  document.querySelectorAll('.question-builder-row').forEach((row, index) => readWorksheetLayoutEditor(row, questions[index]));
+  document.querySelectorAll('.question-builder-row').forEach((row, index) => readBlankEditor(row, questions[index]));
   const existingAssignment = assignmentId ? getAssignment(assignmentId) : null;
   const workType = $('aeWorkType').value;
   const assignment = { Level: $('aeLevel').value, Topic: $('aeTopic').value.trim(), FullScore: $('aeFullScore').value, WorkType: workType, GroupMode: workType === 'งานเดี่ยว' ? 'ไม่ใช้กลุ่ม' : $('aeGroupMode').value, MaxGroupMembers: workType === 'งานเดี่ยว' ? '' : $('aeMaxGroupMembers').value, AssignedClasses: classes.join(','), Description: $('aeDescription').value.trim(), WorksheetURL: $('aeWorksheetURL').value.trim(), WorksheetVisible: true, AssignmentMode: mode, InstructionType: mode === 'ใบงานออนไลน์' ? 'ใบงานออนไลน์' : ($('aeWorksheetURL').value.trim() ? 'ข้อความและไฟล์' : 'ข้อความ'), WorksheetSchema: mode === 'ใบงานออนไลน์' ? JSON.stringify({version:1, questions}) : '' };
   if (existingAssignment?.GroupSetID) assignment.GroupSetID = existingAssignment.GroupSetID;
   if (!assignment.Level || !assignment.Topic || !classes.length) return showToast('กรุณาระบุระดับชั้น ชื่องาน และห้องที่มอบหมาย');
-  if (mode === 'ใบงานออนไลน์' && (!questions.some(q => q.type !== 'section') || questions.some(q => !q.label))) return showToast('กรุณาเพิ่มคำถามและใส่ข้อความให้ครบ');
+  if (mode === 'ใบงานออนไลน์' && (!questions.some(q => q.type !== 'section' && !isWorksheetLayout(q.type)) || questions.some(q => !q.label))) return showToast('กรุณาเพิ่มคำถามอย่างน้อยหนึ่งข้อ และใส่ข้อความหรือคำอธิบายรูปให้ครบ');
   try {
     showToast('กำลังบันทึกงาน...', {persistent:true, loading:true});
     await apiPost(assignmentId ? {action:'updateAssignment', assignmentId, updates:assignment, userId:state.user.UserID} : {action:'createAssignment', assignment, userId:state.user.UserID});
@@ -1985,6 +1988,7 @@ function renderOnlineWorksheetForm(a, submission, enabled) {
   const answers = parseWorksheetAnswers(submission);
   if (!schema.questions.length) return '<div class="group-warning">ใบงานนี้ยังไม่มีช่องคำตอบ กรุณาแจ้งครู</div>';
   return `<div class="online-worksheet-form" data-assignment-id="${escapeHtml(a.AssignmentID)}">${mapWorksheetQuestions(schema.questions, (q, number) => {
+    if (isWorksheetLayout(q.type)) return renderWorksheetLayout(q);
     if (q.type === 'section') return `<h3>${number}. ${escapeHtml(q.label)}</h3>`;
     const value = answers[q.id];
     const disabled = enabled ? '' : 'disabled';
@@ -1996,7 +2000,8 @@ function renderOnlineWorksheetForm(a, submission, enabled) {
     else if (q.type === 'file') input = `<input type="file" multiple data-question-id="${escapeHtml(q.id)}" data-question-label="${escapeHtml(q.label)}" ${disabled}>`;
     else input = `<input type="${q.type === 'number' ? 'number' : 'text'}" data-question-id="${escapeHtml(q.id)}" value="${escapeHtml(value || '')}" ${disabled}>`;
     const worksheetLink = q.worksheetURL ? `<a class="worksheet-question-link" href="${escapeHtml(q.worksheetURL)}" target="_blank" rel="noopener">เปิดไฟล์ใบงานคำถามนี้</a>` : '';
-    if (q.type === 'drag') return `<div class="online-question" data-question-type="drag"><b>${number}. ${escapeHtml(q.label)} ${required}</b>${worksheetLink}${renderWorksheetDrag(q, value, enabled)}</div>`;
+    if (isWorksheetBlank(q.type)) return `<div class="online-question" data-question-type="${q.type}"><b>${number}. ${required}</b> ${renderWorksheetBlanks(q, value, enabled)}${worksheetLink}</div>`;
+    if (['drag','drag-match','drag-many'].includes(q.type)) return `<div class="online-question" data-question-type="${q.type}"><b>${number}. ${escapeHtml(q.label)} ${required}</b>${worksheetLink}${renderWorksheetDrag(q, value, enabled)}</div>`;
     return `<div class="online-question" data-question-type="${escapeHtml(q.type)}"><label><b>${number}. ${escapeHtml(q.label)} ${required}</b>${worksheetLink}${input}</label></div>`;
   })}</div>`;
 }
@@ -2009,7 +2014,8 @@ function collectWorksheetAnswers(assignmentId) {
     const inputs = Array.from(question.querySelectorAll('[data-question-id]'));
     if (!inputs.length) return;
     const id = inputs[0].dataset.questionId;
-    if (question.dataset.questionType === 'checkbox') answers[id] = inputs.filter(input => input.checked).map(input => input.value);
+    if (question.dataset.questionType === 'drag-match' || isWorksheetBlank(question.dataset.questionType)) answers[id] = inputs.map(input => input.value);
+    else if (['checkbox','drag-many'].includes(question.dataset.questionType)) answers[id] = inputs.filter(input => input.checked).map(input => input.value);
     else if (question.dataset.questionType === 'radio') answers[id] = inputs.find(input => input.checked)?.value || '';
     else if (question.dataset.questionType === 'file') answers[id] = { type: 'file', names: Array.from(inputs[0].files || []).map(file => file.name) };
     else answers[id] = inputs[0].value;
@@ -2107,7 +2113,11 @@ async function submitStudentWork(assignmentId) {
       for (const question of schema.questions) {
         if (!question.required) continue;
         const value = worksheetAnswers[question.id];
-        const answered = question.type === 'checkbox'
+        const answered = isWorksheetBlank(question.type)
+          ? Array.isArray(value) && value.length === question.label.split(/_{3,}/).length - 1 && value.every(v => v.trim())
+          : question.type === 'drag-match'
+          ? Array.isArray(value) && value.length === question.slots.length && value.every(Boolean)
+          : ['checkbox','drag-many'].includes(question.type)
           ? Array.isArray(value) && value.length
           : question.type === 'file'
             ? value?.names?.length
