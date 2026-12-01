@@ -1675,7 +1675,8 @@ function renderSettingsPage() {
           <label>ห้อง Classroom<select id="cfClassroomCourse" onchange="loadClassroomImportOptions(this.value)"><option value="">เลือกห้อง</option></select></label>
           <label>งานต้นทาง<select id="cfClassroomWork"><option value="">เลือกงาน</option></select></label>
           <label>งานปลายทาง<select id="cfClassroomTarget"><option value="">เลือกงาน</option>${state.assignments.filter(a => a.WorkType === 'งานเดี่ยว' && a.Status !== 'ร่าง').map(a => `<option value="${escapeHtml(a.AssignmentID)}">${escapeHtml(a.Level)} · ${escapeHtml(a.Topic || a.AssignmentID)}</option>`).join('')}</select></label>
-          <div class="detail-actions"><button onclick="previewClassroomImport(this)">ตรวจรายการก่อนนำเข้า</button></div>
+          <div class="detail-actions"><button onclick="previewClassroomImport(this)">ตรวจรายการก่อนนำเข้า</button><button onclick="exportClassroomToNewSheet(this)">ส่งออกไปชีตใหม่</button></div>
+          <small>ส่งออกไปชีตใหม่ใช้เพียงห้องและงานต้นทาง ไม่ต้องเลือกงานปลายทาง</small>
           <div id="cfClassroomResult" class="student-preview-note" aria-live="polite"></div>
         </div>
       </div>
@@ -1685,48 +1686,17 @@ function renderSettingsPage() {
         <div class="detail-actions"><button onclick="switchPage('duplicates')">เปิดหน้าจัดการงานซ้ำ</button></div>
       </div>
       <div class="system-card system-card-wide">
-        <h3>ดึงงานเก่าจากระบบเดิม</h3>
-        <p>ใช้สำหรับนำข้อมูลงานที่นักเรียนเคยส่งในระบบเดิมมาเก็บรวมในชีต <b>Submissions</b> ของ V2</p>
-        <div class="theme-form">
-          <label>ลิงก์หรือ Spreadsheet ID ของชีตหลักระบบเก่า
-            <input id="legacySheetUrl" placeholder="วางลิงก์ Google Sheet ระบบเก่า หรือ Spreadsheet ID">
-          </label>
-          <label style="display:flex;align-items:center;gap:8px;color:var(--text);">
-            <input id="legacyCreateMissing" type="checkbox"> สร้างงานใน Main ให้อัตโนมัติ ถ้าไม่พบงานชื่อเดียวกันใน V2
-          </label>
-          <small>ระบบจะจับคู่จาก <b>Level + Topic</b> เป็นหลัก และจะข้ามรายการที่เคยดึงเข้ามาแล้ว</small>
-          <div class="detail-actions">
-            <button onclick="previewLegacyImport()">ตรวจสอบก่อนดึง</button>
-            <button onclick="importLegacyWork()">ดึงงานเก่าเข้า V2</button>
-          </div>
-          <div id="legacyImportResult" class="student-preview-note">ยังไม่ได้ตรวจสอบไฟล์ระบบเก่า</div>
-          <hr>
-          <h3>ตรวจสอบและซิงก์ข้อมูลงาน</h3>
-          <p>จับคู่งานส่งด้วย GroupID หรือชุด MemberIDs แล้วปรับชื่อกลุ่ม ชื่อสมาชิก และผู้ส่งให้ตรงกับระบบปัจจุบัน</p>
-          <div class="detail-actions"><button onclick="previewGroupSync()">ตรวจสอบก่อนซิงก์</button><button onclick="applyGroupSync()">ยืนยันการซิงก์</button></div>
-          <div id="groupSyncResult" class="student-preview-note">ยังไม่ได้ตรวจสอบประเภทงานและข้อมูลกลุ่ม</div>
-        </div>
-      </div>
-      <div class="system-card system-card-wide">
         <h3>ประวัติการลบและการกู้คืนงาน</h3>
         <p>อ่านทั้ง “ลบไฟล์นี้” และ “ลบรายการส่งงาน” จาก Logs พร้อมค้นไฟล์ที่ยังอยู่ใน Google Drive</p>
         <div class="detail-actions"><button onclick="loadRemovedFileHistory()">โหลด/รีเฟรชประวัติ</button></div>
         <div id="removedFileHistory" class="student-preview-note">กดโหลดประวัติเพื่อตรวจสอบไฟล์ที่นำออก</div>
       </div>
       <div class="system-card">
-        <h3>ข้อมูลการอัปเดตระบบ</h3>
         <details ontoggle="if(this.open) loadTeacherChangelog(this.querySelector('[data-changelog]'))">
           <summary>มีอะไรใหม่</summary>
           <p>ประวัติการเปลี่ยนแปลงของชุดโค้ด ไม่ใช่สถานะการ Deploy ของ Apps Script</p>
           <div data-changelog aria-live="polite"></div>
         </details>
-        <div class="update-meta">
-          <div class="update-meta-row"><b>หน้าเว็บ GitHub</b><span>${escapeHtml(MATRIX_V2_WEB_UPDATED_AT)}</span></div>
-          <div class="update-meta-row"><b>เวอร์ชันหน้าเว็บ</b><span>${escapeHtml(MATRIX_V2_WEB_VERSION)}</span></div>
-          <div class="update-meta-row"><b>Apps Script</b><span>${escapeHtml(state.bootstrap?.backendUpdatedAt || 'ยังไม่ได้ Deploy ชุดรองรับเวอร์ชัน')}</span></div>
-          <div class="update-meta-row"><b>เวอร์ชัน Backend</b><span>${escapeHtml(state.bootstrap?.backendVersion || '-')}</span></div>
-          <div class="update-meta-row"><b>สถานะเวอร์ชัน</b><span class="status-pill">${state.bootstrap?.backendVersion === MATRIX_V2_WEB_VERSION ? 'ตรงกัน' : 'ควรตรวจสอบ/รีเฟรช'}</span></div>
-        </div>
       </div>
     </div>`;
 }
@@ -1774,9 +1744,29 @@ async function loadClassroomImportOptions(courseId) {
       course.replaceChildren(new Option('เลือกห้อง',''));
       data.courses.forEach(c => course.add(new Option(c.name,c.id)));
     }
-    result.textContent = courseId ? 'เลือกงานต้นทางและงานปลายทาง' :
+    result.textContent = courseId ? 'เลือกงานต้นทาง (เลือกงานปลายทางเฉพาะเมื่อนำเข้า ClassFlow)' :
       data.courses.length ? 'เลือกห้อง Classroom' : 'ยังไม่มีห้องที่ตั้งค่าไว้';
   } catch (e) {result.textContent = e.message;}
+}
+
+async function exportClassroomToNewSheet(button) {
+  const courseId = $('cfClassroomCourse')?.value, workId = $('cfClassroomWork')?.value;
+  const result = $('cfClassroomResult');
+  if (!courseId || !workId) { result.textContent = 'กรุณาเลือกห้องและงานต้นทาง'; return; }
+  button.disabled = true;
+  result.textContent = 'กำลังสร้าง Google Sheets ใหม่…';
+  try {
+    const data = await apiPost({action:'classroomImport', step:'exportSheet', courseId, workId});
+    if (!result.isConnected) return;
+    const link = document.createElement('a');
+    if (!/^https:\/\/docs\.google\.com\/spreadsheets\/d\/[\w-]+(?:[/?#]|$)/.test(data.url || '')) throw new Error('ไม่พบลิงก์ Google Sheets ที่ถูกต้อง');
+    link.href = data.url;
+    link.textContent = 'เปิดชีตใหม่';
+    link.target = '_blank';
+    link.rel = 'noopener';
+    result.replaceChildren(document.createTextNode(`สร้างชีตแล้ว ${Number(data.count)} รายชื่อ — `), link);
+  } catch (e) { result.textContent = e.message; }
+  finally { button.disabled = false; }
 }
 
 async function previewClassroomImport(button) {
